@@ -47,6 +47,8 @@ class TargetConfig:
     command: str | None = None
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
+    # Working directory for the spawned server (None = the scanner's own).
+    cwd: str | None = None
 
     # http
     url: str | None = None
@@ -80,6 +82,10 @@ class TargetConfig:
         if self.transport is Transport.STDIO and self.headers:
             raise ValueError(
                 "custom headers are only supported with HTTP transport."
+            )
+        if self.transport is Transport.HTTP and self.cwd:
+            raise ValueError(
+                "a working directory (cwd) only applies to stdio transport."
             )
 
 
@@ -146,6 +152,7 @@ class MCPClient:
                 command=self.config.command,  # validated non-None for stdio
                 args=self.config.args,
                 env=self.config.env or None,
+                cwd=self.config.cwd,
             )
             # Suppress the target subprocess's stderr unless the user asked
             # for --verbose. A chatty server otherwise obscures the scanner's

@@ -3,13 +3,16 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/tests-52%20passing-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/tests-140%20passing-brightgreen.svg)](tests/)
 
 **Dynamic security testing for [MCP (Model Context Protocol)](https://modelcontextprotocol.io) servers.**
 
 `mcp-attack-scanner` connects to a *live* target MCP server, executes attacks
 end-to-end, and reports only findings it could actually confirm against the
-running target.
+running target. Run it from the terminal, or from a local web dashboard that
+keeps a history of every scan.
+
+![Dashboard](docs/screenshots/dashboard.png)
 
 ## Contents
 
@@ -21,6 +24,10 @@ running target.
 - [Comparison: dynamic vs. static](#comparison-dynamic-vs-static-against-the-identical-target)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Web dashboard](#web-dashboard)
+- [Config files and multi-target scans](#config-files-and-multi-target-scans)
+- [Scan history](#scan-history)
+- [Using it in CI](#using-it-in-ci)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
 - [Authorized use only](#authorized-use-only)
@@ -44,6 +51,15 @@ Expected output: three HIGH-severity findings — a tool-chaining exfiltration
 chain (`read_file → send_notification`), a permission-escalation IDOR on
 `get_user_record`, and a prompt-injection payload planted in `meeting-notes.md`
 that `read_file` returns.
+
+To see the same thing in the dashboard (from the repo root):
+
+```bash
+mcp-attack-scanner ui --config examples/targets.yaml
+```
+
+Your browser opens on the dashboard. Pick `vulnerable-lab` under **New scan**
+and press **Run scan**.
 
 ## Why this exists
 
@@ -70,59 +86,74 @@ look suspicious.
 
 ## Architecture
 
-The CLI drives a shared MCP client; attack modules use that same client and emit
-`Finding`s that the reporting layer renders.
+Two front doors (the terminal and the dashboard) share one scan engine. The
+engine runs the attack modules through a transport-agnostic MCP client, and
+every result lands in the same report model and history database.
 
 ```mermaid
 flowchart TD
-    subgraph conn ["Connection"]
-        CLI["CLI (cli.py)<br/>list-tools · call-tool · scan"]
-        Client["MCPClient (client.py)<br/>connect / list_tools / call_tool"]
-        Target["Target MCP server<br/>(stdio subprocess or HTTP endpoint)"]
-        CLI --> Client
-        Client -->|"stdio · streamable HTTP<br/>(both implemented)"| Target
+    subgraph front ["Front doors"]
+        CLI["CLI (cli.py)<br/>scan · list-tools · call-tool · history · ui"]
+        UI["Web dashboard (web/)<br/>FastAPI API + browser UI"]
+        Config["Config file (config.py)<br/>YAML targets, ${ENV} secrets"]
     end
 
-    subgraph atk ["Attacks and Reporting"]
-        Exfil["attacks/tool_chain_exfil.py"]
-        PermEsc["attacks/permission_escalation.py"]
-        Inject["attacks/prompt_injection_tool_output.py"]
-        Findings["Finding / ScanReport<br/>(reporting.py data model)"]
-        Render["Renderers<br/>render_human · render_json"]
-        Out["Human table / JSON"]
-        Exfil -->|uses| Client
-        PermEsc -->|uses| Client
-        Inject -->|uses| Client
-        Exfil -->|produces| Findings
-        PermEsc -->|produces| Findings
-        Inject -->|produces| Findings
-        Findings --> Render --> Out
+    Engine["Scan engine (scanner.py)<br/>preflight → run modules → report"]
+
+    subgraph atk ["Attack modules (attacks/)"]
+        Exfil["tool_chain_exfil"]
+        PermEsc["permission_escalation"]
+        Inject["prompt_injection_tool_output"]
     end
 
-    CLI -->|scan runs all| Exfil
-    CLI -->|scan runs all| PermEsc
-    CLI -->|scan runs all| Inject
+    Client["MCPClient (client.py)<br/>connect / list_tools / call_tool"]
+    Target["Target MCP server<br/>(stdio subprocess or HTTP endpoint)"]
+    Report["Finding / ScanReport (reporting.py)"]
+    History[("Scan history (history.py)<br/>SQLite")]
+
+    Config --> CLI
+    Config --> UI
+    CLI --> Engine
+    UI --> Engine
+    Engine --> Exfil & PermEsc & Inject
+    Exfil & PermEsc & Inject --> Client
+    Client -->|"stdio · streamable HTTP"| Target
+    Exfil & PermEsc & Inject -->|produce| Report
+    Engine --> Report
+    Report --> History
+    History --> CLI
+    History --> UI
 ```
 
 Concretely:
 
-- **`cli.py`** — a [click](https://click.palletsprojects.com) command group with
-  three subcommands: `list-tools`, `call-tool`, and `scan`.
-- **`client.py`** — `MCPClient`, a thin async wrapper over the official `mcp`
+- **`scanner.py`**: the scan engine. `run_scan()` preflights the target (one
+  clean error if it is unreachable), runs every module in `ATTACK_MODULES` in
+  order, turns a module that crashes into an ERROR finding instead of losing
+  the others, and returns one `ScanReport`. It can report live progress through
+  a callback, which is how the dashboard shows each module running.
+- **`cli.py`**: a [click](https://click.palletsprojects.com) command group:
+  `scan`, `list-tools`, `call-tool`, `history`, and `ui`. It only parses
+  options and prints; scanning is delegated to the engine.
+- **`web/`**: `app.py` is the FastAPI backend behind `ui` (security model in
+  [Web dashboard](#web-dashboard)); `static/` is a dependency-free HTML/JS/CSS
+  frontend with no build step.
+- **`config.py`**: loads and strictly validates the YAML targets file.
+- **`history.py`**: SQLite store for every scan, shared by CLI and dashboard.
+- **`client.py`**: `MCPClient`, a thin async wrapper over the official `mcp`
   SDK. `connect()` opens the target over either stdio (spawn a subprocess) or
   streamable HTTP (connect to a remote endpoint) and runs the MCP `initialize`
   handshake; `list_tools()` and `call_tool()` enumerate and invoke tools. The
-  transport choice is confined to `connect()`, so everything above it — attack
-  modules, reporting, CLI — is transport-agnostic.
-- **`attacks/`** — the attack modules. Each exposes `ATTACK_ID`, `CATEGORY`, and
+  transport choice is confined to `connect()`, so everything above it is
+  transport-agnostic.
+- **`attacks/`**: the attack modules. Each exposes `ATTACK_ID`, `CATEGORY`, and
   `async run(config) -> list[Finding]`, and opens its own connection to the
-  target, so modules are independent of one another. `scan` walks
-  `cli.ATTACK_MODULES` and merges the findings into one report.
-  - `tool_chain_exfil.py` — read-tool output pushed out through a send tool.
-  - `permission_escalation.py` — broken authorization on identity-scoped tools.
-  - `prompt_injection_tool_output.py` — read-tool output carrying instructions
+  target, so modules are independent of one another.
+  - `tool_chain_exfil.py`: read-tool output pushed out through a send tool.
+  - `permission_escalation.py`: broken authorization on identity-scoped tools.
+  - `prompt_injection_tool_output.py`: read-tool output carrying instructions
     that reference other tools on the same server by name.
-- **`reporting.py`** — the `Finding` / `ScanReport` data model plus renderers
+- **`reporting.py`**: the `Finding` / `ScanReport` data model plus renderers
   (`render_human` via `rich`, `render_json`).
 
 ## Current status
@@ -143,11 +174,14 @@ This is an early work-in-progress. Being explicit about what is and is not real:
 | Attack module: permission escalation (broken authorization) | ✅ working |
 | Attack module: prompt injection via tool output | ✅ working |
 | Reporting: human table + JSON | ✅ working |
+| Local web dashboard (`ui`) | ✅ working |
+| YAML config file + multi-target scans | ✅ working |
+| Scan history (SQLite) + `history` command | ✅ working |
+| CI exit code (`--fail-on-findings`) | ✅ working |
 | Vulnerable + clean test labs | ✅ present (`test-lab/`) |
 
-**Not yet built:**
-
-- **GUI.** CLI only.
+**Not yet built:** SARIF output, a packaged desktop app, user accounts or
+team sharing in the dashboard (it is a single-user local tool).
 
 Do not treat this as a mature or complete tool — it is a small, honest core with
 three working attacks.
@@ -353,6 +387,116 @@ colon.
 There is no OAuth or interactive login flow — obtain a token however your
 target issues them and pass it with `--header`.
 
+## Web dashboard
+
+```bash
+mcp-attack-scanner ui                                   # ad-hoc targets only
+mcp-attack-scanner ui --config examples/targets.yaml    # plus saved targets
+```
+
+This starts a local server and opens your browser. From there you can:
+
+- **New scan**: pick a saved target from your config file, or type one in
+  (stdio command, or HTTP URL with headers). **Test connection** lists the
+  target's tools before you commit to a scan.
+- **Watch it run**: each attack module shows as pending, running, then done.
+  **Cancel scan** stops it; a scan that runs past `--scan-timeout` (default
+  600 s) is stopped automatically, so a target whose tools never answer
+  cannot tie the dashboard up.
+- **Read the results**: one card per confirmed finding, with the full evidence
+  (which tools were chained, what data moved, the exact calls made). Download
+  the report as JSON.
+- **History**: every scan, including ones run from the terminal.
+
+Options: `--port` (default 8765), `--db`, `--no-browser`, `--scan-timeout`,
+`--host`.
+
+**How the dashboard protects you.** A stdio target means "run this command on
+my machine", so the dashboard is locked down like a Jupyter server:
+
+- it listens on `127.0.0.1` only, unless you pass `--host` (and then it warns
+  you loudly);
+- every API call needs a random token that is created fresh each launch and
+  printed in your terminal as part of the link. The browser is opened through
+  a private redirect file, so the token never appears on a process command
+  line where other users on the machine could read it;
+- requests must be addressed to `localhost`, which blocks DNS-rebinding
+  attacks from websites you happen to visit;
+- a strict Content-Security-Policy, and every piece of data from the target is
+  rendered as plain text. Tool output is written by the server you are
+  testing, which may be hostile, so it never gets the chance to run as code in
+  your browser;
+- header values from your config file (your tokens) are never sent to the
+  browser, only their names.
+
+![Scan results](docs/screenshots/scan-results.png)
+
+## Config files and multi-target scans
+
+Describe your servers once in a YAML file and scan them all in one go. See
+[`examples/targets.yaml`](examples/targets.yaml):
+
+```yaml
+defaults:
+  connect_timeout: 30
+
+targets:
+  - name: vulnerable-lab
+    transport: stdio
+    command: python
+    args: ["-m", "vulnerable_mcp_lab.server"]
+    cwd: ../test-lab                 # relative to this file
+
+  - name: internal-api
+    transport: http
+    url: https://mcp.internal.example/mcp
+    headers:
+      Authorization: "Bearer ${INTERNAL_MCP_TOKEN}"
+```
+
+```bash
+mcp-attack-scanner scan --config targets.yaml                     # every target
+mcp-attack-scanner scan --config targets.yaml --target internal-api
+mcp-attack-scanner scan --config targets.yaml --output json
+```
+
+- **Keep secrets out of the file.** `${VAR}` is replaced with that environment
+  variable when the file loads. A missing variable is an error, never a silent
+  empty value. Write `$$` for a literal `$`. Labels shown in history, the
+  dashboard and reports are built from the file's text *before* expansion, so
+  a secret passed this way shows up as `${VAR}`, never as its value.
+- One unreachable target does not stop the others: every reachable target is
+  scanned, the failures are listed at the end, and the exit status is 1.
+- The file is checked strictly (unknown keys, duplicate names, wrong types are
+  errors) and loaded with `yaml.safe_load`, so it cannot run code.
+
+## Scan history
+
+Every scan is saved to a local SQLite database, whether it ran from the
+terminal or the dashboard:
+
+```bash
+mcp-attack-scanner history list
+mcp-attack-scanner history show <scan-id>
+mcp-attack-scanner history delete <scan-id>
+mcp-attack-scanner scan ... --no-save          # skip saving this one
+```
+
+The database lives at `~/.mcp-attack-scanner/history.db` (override with `--db`
+or `MCP_ATTACK_SCANNER_DB`) and is readable by your user only. It stores the
+target name, command line or URL, and the full report. It never stores header
+or environment values. Reports can still contain sensitive evidence (the data
+an exfiltration chain actually moved), so treat the file accordingly.
+
+## Using it in CI
+
+`--fail-on-findings` makes `scan` exit with status 1 when any vulnerability is
+confirmed, so a pipeline step fails:
+
+```bash
+mcp-attack-scanner scan --config targets.yaml --no-save --fail-on-findings
+```
+
 ## Roadmap
 
 Rough, honest next steps — no timelines:
@@ -361,9 +505,12 @@ Rough, honest next steps — no timelines:
    permission escalation, prompt injection via tool output); candidates for a
    fourth include unsafe tool-argument reflection and confused-deputy chains
    across tools.
-2. **Reporting**: SARIF output for CI integration; per-finding remediation
-   guidance.
-3. **A GUI**, eventually, once the CLI and attack coverage are solid.
+2. **Reporting**: SARIF output for GitHub code scanning; per-finding
+   remediation guidance and OWASP / MITRE ATLAS mapping.
+3. **Dashboard**: compare two scans of the same target; a packaged desktop
+   app.
+4. **Optional AI assistance** (bring your own key): smarter tool
+   classification, with the deterministic engine kept as the free default.
 
 ## Contributing
 

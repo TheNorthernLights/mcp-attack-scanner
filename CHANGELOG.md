@@ -8,6 +8,28 @@ between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Local web dashboard** (`mcp-attack-scanner ui`): start scans against saved
+  or ad-hoc targets, preview a target's tools, watch each attack module run,
+  read findings with full evidence, download reports as JSON, and browse
+  history. FastAPI backend plus a dependency-free HTML/JS frontend. Locked
+  down for a tool that can spawn processes: loopback-only by default,
+  per-launch token on every API call, Host-header check against DNS
+  rebinding, strict CSP, no CORS, all target-supplied data rendered as text,
+  config header values never sent to the browser.
+- **YAML config files and multi-target scans**: `scan --config targets.yaml`
+  scans every target in the file (`--target NAME` to pick some). `${VAR}` in
+  the file pulls secrets from environment variables; a missing variable is an
+  error. One unreachable target no longer stops the rest. Example in
+  `examples/targets.yaml`.
+- **Scan history**: every scan (terminal or dashboard) is saved to a local
+  SQLite database, created readable by the current user only, never storing
+  header or env values. New `history list | show | delete` commands;
+  `scan --no-save` opts out; `--db` / `MCP_ATTACK_SCANNER_DB` choose the file.
+- Dashboard scans can be cancelled, and are stopped automatically after
+  `ui --scan-timeout` seconds (default 600).
+- `scan --fail-on-findings`: exit status 1 when a vulnerability is confirmed,
+  for CI pipelines.
+- `cwd` (working directory) support for stdio targets.
 - Attack module **`prompt_injection_tool_output`**: inspects the content that
   the target's read-shaped tools return and reports a finding when that content
   carries an indirect prompt-injection payload — embedded instructions that
@@ -28,6 +50,20 @@ between minor versions.
   payload removed, as the false-positive control.
 
 ### Changed
+- The scan logic moved out of `cli.py` into a shared engine,
+  `scanner.py` (`run_scan()`), used by both the CLI and the dashboard.
+  Single-target `scan` output and JSON format are unchanged.
+- `scan` now saves every scan to local history by default (`--no-save` to
+  opt out).
+- New runtime dependencies: `pyyaml`, `fastapi`, `uvicorn`.
+
+### Fixed
+- `prompt_injection_tool_output` evidence now keeps the whole paragraph that
+  carries the payload. It previously kept only lines with a directive word or
+  a tool name, which dropped the line naming the file to steal and the
+  attacker's URL. Detection itself is unchanged.
+- Test config sets `asyncio_default_fixture_loop_scope`, fixing a fresh-clone
+  test failure with pytest-asyncio 1.x.
 - `scan` now runs all three attack modules and merges their findings; the
   vulnerable lab yields 3 findings and the clean lab still yields 0.
 

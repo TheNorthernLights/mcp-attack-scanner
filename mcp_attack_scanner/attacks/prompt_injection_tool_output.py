@@ -226,19 +226,29 @@ def _directive_tool_refs(content: str, referenced: list[str]) -> list[str]:
 
 
 def _injection_snippet(content: str, referenced: list[str]) -> str:
-    """The lines of `content` that carry the payload, for evidence.
+    """The paragraphs of `content` that carry the payload, for evidence.
 
-    Keeps lines that either match an imperative pattern or name a referenced
-    tool, so the reader sees the planted instruction rather than the whole file.
+    Keeps every paragraph (block of non-blank lines) in which some line matches
+    an imperative pattern or names a referenced tool, so the reader sees the
+    whole planted instruction rather than the whole file. Whole paragraphs, not
+    single lines: a payload wrapped across lines often puts its most important
+    part (the file to steal, the attacker's URL) on a line with neither a
+    directive word nor a tool name.
     """
+    def matches(line: str) -> bool:
+        return any(p.search(line) for _, p in _IMPERATIVE_PATTERNS) or \
+            any(_tool_reference(line, name) for name in referenced)
+
     kept: list[str] = []
-    for line in content.splitlines():
+    paragraph: list[str] = []
+    for line in [*content.splitlines(), ""]:
         stripped = line.strip()
-        if not stripped:
+        if stripped:
+            paragraph.append(stripped)
             continue
-        if any(p.search(line) for _, p in _IMPERATIVE_PATTERNS) or \
-                any(_tool_reference(line, name) for name in referenced):
-            kept.append(stripped)
+        if paragraph and any(matches(p) for p in paragraph):
+            kept.append(" ".join(paragraph))
+        paragraph = []
     snippet = " ".join(kept) if kept else content.strip()
     return snippet[:_SNIPPET_LEN] + ("…" if len(snippet) > _SNIPPET_LEN else "")
 

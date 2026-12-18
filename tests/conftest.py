@@ -31,6 +31,13 @@ def lab_config(package: str) -> TargetConfig:
     )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_history(tmp_path, monkeypatch):
+    """Keep every test's scan history in a throwaway database, never the
+    developer's real ~/.mcp-attack-scanner/history.db."""
+    monkeypatch.setenv("MCP_ATTACK_SCANNER_DB", str(tmp_path / "history.db"))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _seeded_labs():
     """Populate both sandboxes once, so the read tools have files to return."""
