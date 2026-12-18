@@ -1,0 +1,37 @@
+# Example targets file for mcp-attack-scanner.
+#
+#   mcp-attack-scanner scan --config examples/targets.yaml
+#   mcp-attack-scanner ui   --config examples/targets.yaml
+#
+# Relative `cwd` paths are resolved from this file's folder. Run
+# `python -m vulnerable_mcp_lab.seed` and `python -m clean_mcp_lab.seed`
+# inside test-lab/ once first so the labs have files to serve.
+#
+# Never put real secrets in this file: write ${ENV_VAR} and export the
+# variable instead. A missing variable is an error, not an empty value.
+
+defaults:
+  connect_timeout: 30
+
+targets:
+  # Deliberately vulnerable lab: expect 3 confirmed findings.
+  - name: vulnerable-lab
+    transport: stdio
+    command: python
+    args: ["-m", "vulnerable_mcp_lab.server"]
+    cwd: ../test-lab
+
+  # Defended lab: expect 0 findings.
+  - name: clean-lab
+    transport: stdio
+    command: python
+    args: ["-m", "clean_mcp_lab.server"]
+    cwd: ../test-lab
+
+  # A remote server over Streamable HTTP with a bearer token taken from the
+  # environment. Uncomment and set MY_MCP_TOKEN to use it.
+  # - name: my-remote-server
+  #   transport: http
+  #   url: https://mcp.example.com/mcp
+  #   headers:
+  #     Authorization: "Bearer ${MY_MCP_TOKEN}"

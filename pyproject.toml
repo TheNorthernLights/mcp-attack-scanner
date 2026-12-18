@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "mcp-attack-scanner"
 version = "0.1.0"
-description = "Dynamic security testing for MCP (Model Context Protocol) servers — executes tool-chaining exfiltration and permission-escalation attacks end-to-end against a live target."
+description = "Dynamic security testing for MCP (Model Context Protocol) servers: executes attacks end-to-end against live targets, with a local web dashboard, scan history and multi-target config files."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -37,12 +37,16 @@ dependencies = [
     "mcp>=1.2.0,<2.0.0",
     "click>=8.1",
     "rich>=13.7",
+    "pyyaml>=6.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "httpx>=0.27",
 ]
 
 [project.scripts]
@@ -61,6 +65,7 @@ packages = ["mcp_attack_scanner"]
 include = [
     "mcp_attack_scanner",
     "tests",
+    "examples",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -70,10 +75,26 @@ include = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "error",
     # anyio 4 raises PendingDeprecationWarning under asyncio in some SDK code
     # paths we do not control; only silence noise from third-party packages.
     "default::DeprecationWarning:mcp.*",
     "default::DeprecationWarning:pydantic.*",
+    # Newer Starlette prefers the `httpx2` package for its test client; both
+    # work, so do not fail the suite over which one is installed.
+    "default:Using .httpx. with .starlette.testclient. is deprecated",
+    # Hard-cancelling a scan (dashboard "cancel", or the per-scan timeout)
+    # interrupts the MCP SDK's stdio transport while it is still setting up
+    # its anyio memory streams, before our AsyncExitStack can register them
+    # for cleanup. anyio requires those streams be closed in the task that
+    # opened them, so they cannot be closed from here and are reclaimed by the
+    # GC instead, which emits a ResourceWarning at an arbitrary later moment.
+    # pytest re-raises that as PytestUnraisableExceptionWarning and attributes
+    # it to whichever test the GC happened to run under, so left as an error it
+    # fails the suite nondeterministically. Print it (so the teardown noise
+    # stays visible) but do not fail on it; the scan result and subprocess
+    # teardown are unaffected.
+    "default::pytest.PytestUnraisableExceptionWarning",
 ]

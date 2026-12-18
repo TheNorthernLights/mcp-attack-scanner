@@ -67,8 +67,29 @@ class ScanReport:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def to_json(self, *, indent: int = 2) -> str:
+    def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent, default=str)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ScanReport":
+        """Rebuild a report from `to_dict()` output (e.g. a saved scan)."""
+        return cls(
+            target=data.get("target", ""),
+            started_at=data.get("started_at") or "",
+            finished_at=data.get("finished_at"),
+            findings=[
+                Finding(
+                    attack_id=f.get("attack_id", ""),
+                    title=f.get("title", ""),
+                    outcome=Outcome(f.get("outcome", Outcome.INCONCLUSIVE)),
+                    severity=Severity(f.get("severity", Severity.INFO)),
+                    category=f.get("category", ""),
+                    description=f.get("description", ""),
+                    evidence=dict(f.get("evidence") or {}),
+                )
+                for f in data.get("findings", [])
+            ],
+        )
 
 
 @dataclass
