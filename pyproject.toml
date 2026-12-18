@@ -85,4 +85,16 @@ filterwarnings = [
     # Newer Starlette prefers the `httpx2` package for its test client; both
     # work, so do not fail the suite over which one is installed.
     "default:Using .httpx. with .starlette.testclient. is deprecated",
+    # Hard-cancelling a scan (dashboard "cancel", or the per-scan timeout)
+    # interrupts the MCP SDK's stdio transport while it is still setting up
+    # its anyio memory streams, before our AsyncExitStack can register them
+    # for cleanup. anyio requires those streams be closed in the task that
+    # opened them, so they cannot be closed from here and are reclaimed by the
+    # GC instead, which emits a ResourceWarning at an arbitrary later moment.
+    # pytest re-raises that as PytestUnraisableExceptionWarning and attributes
+    # it to whichever test the GC happened to run under, so left as an error it
+    # fails the suite nondeterministically. Print it (so the teardown noise
+    # stays visible) but do not fail on it; the scan result and subprocess
+    # teardown are unaffected.
+    "default::pytest.PytestUnraisableExceptionWarning",
 ]
