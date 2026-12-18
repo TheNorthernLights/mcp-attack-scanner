@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-attack-scanner"
-version = "0.1.0"
+version = "0.2.0"
 description = "Dynamic security testing for MCP (Model Context Protocol) servers: executes attacks end-to-end against live targets, with a local web dashboard, scan history and multi-target config files."
 readme = "README.md"
 requires-python = ">=3.10"

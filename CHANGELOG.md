@@ -7,6 +7,8 @@ between minor versions.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 - **Local web dashboard** (`mcp-attack-scanner ui`): start scans against saved
   or ad-hoc targets, preview a target's tools, watch each attack module run,
