@@ -208,18 +208,19 @@ def test_unreachable_target_fails_cleanly(client):
 def test_progress_is_reported_while_running(client, store):
     started = client.post("/api/scans", json={"target_name": "vulnerable-lab"},
                           headers=AUTH).json()
+    # Straight after starting, the scan is certainly still active (it takes
+    # seconds), so deleting it must be refused. Checking this inside the poll
+    # loop below would race with the scan finishing between two requests.
+    assert client.delete(f"/api/scans/{started['id']}",
+                         headers=AUTH).status_code == 409
     seen_progress = False
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         scan = client.get(f"/api/scans/{started['id']}", headers=AUTH).json()
-        if scan["status"] in ("queued", "running"):
-            assert scan["progress"] is not None
-            seen_progress = True
-            # Deleting a running scan is refused.
-            assert client.delete(f"/api/scans/{started['id']}",
-                                 headers=AUTH).status_code == 409
-        else:
+        if scan["status"] not in ("queued", "running"):
             break
+        assert scan["progress"] is not None
+        seen_progress = True
         time.sleep(0.05)
     assert seen_progress
     assert client.delete(f"/api/scans/{started['id']}",
